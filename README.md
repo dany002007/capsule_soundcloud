@@ -45,50 +45,80 @@ SoundCloud-плеер для VK Капсулы Мини: один статиче
 ревизиях/ядрах имена LED-устройств и пути sysfs могут отличаться — код
 деградирует до недоступных подсистем, но не паникует.
 
-## Сборка и тесты
+## Быстрый старт
 
-```sh
-cargo test              # юнит-тесты, железо не нужно
-cargo check --all-targets
-```
+1. **Проверь колонку по SSH** (пароль root, не ключ):
 
-Кросс-сборка под колонку:
+   ```sh
+   ssh root@<IP-колонки>
+   ```
 
-```sh
-rustup target add aarch64-unknown-linux-musl
-# zig 0.15.x должен быть в PATH (см. https://ziglang.org/download/)
-cargo zigbuild --target aarch64-unknown-linux-musl --release
-# результат: target/aarch64-unknown-linux-musl/release/capsule_soundcloud
-```
+   На колонке должны быть `pacat`, `pactl`, `amixer` и запущен PulseAudio.
+   Кольцо, дисплей и голосовые команды опциональны: если их нет, останется
+   только плеер с веб-панелью.
 
-Профиль release в `Cargo.toml`: `opt-level="s"`, `lto=true`, `strip=true`,
-`panic="abort"` — бинарь ~4.6 МБ.
+2. **Поставь инструменты сборки на компьютер** (Linux/WSL):
 
-## Установка на колонку
+   ```sh
+   rustup target add aarch64-unknown-linux-musl
+   cargo install cargo-zigbuild
+   # zig 0.15.x распакуй куда угодно и добавь в PATH, либо задай ZIG=/путь/к/каталогу
+   ```
 
-Скрипты используют `ssh` и `ssh "cat > file"` (на dropbear нет scp/sftp).
-Пароль root передаётся через `SSH_ASKPASS`, поэтому утилита `sshpass` не нужна.
+   Пример для Linux x86_64:
 
-```sh
-export HOST=192.0.2.10      # IP колонки
-export PASS='<root-пароль>'
-./scripts/install.sh
-```
+   ```sh
+   mkdir -p ~/.local/zig && cd ~/.local/zig
+   curl -sSLO https://ziglang.org/download/0.15.1/zig-x86_64-linux-0.15.1.tar.xz
+   tar xf zig-x86_64-linux-0.15.1.tar.xz
+   export PATH="$PWD/zig-x86_64-linux-0.15.1:$PATH"
+   ```
 
-`install.sh`:
+3. **Проверь сборку и тесты:**
 
-1. собирает бинарь под `aarch64-unknown-linux-musl`;
-2. заливает бинарь и `scripts/start.sh` в `/data/opt/scplayer/`;
-3. кладёт `S99capsule.sh` в `/etc/init.d/` и добавляет boot-hook в
-   `/etc/init.d/S99sysmon.sh` (на этой прошивке rcS перечисляет init-скрипты
-   до монтирования overlay, поэтому новый файл в init.d без hook не виден);
-4. создаёт `/data/opt/scplayer/config.json` (0600), если его ещё нет;
-5. перезапускает сервис.
+   ```sh
+   cd capsule_soundcloud-public
+   cargo test
+   cargo zigbuild --target aarch64-unknown-linux-musl --release
+   ```
 
-Если положить `client_id` SoundCloud в `.secrets/sc_client_id` (файл в
-`.gitignore`), он попадёт в начальный `config.json`. Иначе впиши его в панели
-или в `config.json` вручную. `client_id` можно получить из публичных
-приложений SoundCloud; не коммить свои токены.
+4. **Положи `client_id` SoundCloud** (необязательно, можно потом ввести в панели):
+
+   ```sh
+   mkdir -p .secrets
+   printf '%s' '<твой_client_id>' > .secrets/sc_client_id
+   ```
+
+   `.secrets/` в `.gitignore`. Никогда не коммить туда access/refresh токены.
+
+5. **Установи на колонку:**
+
+   ```sh
+   export HOST=192.0.2.10          # IP колонки
+   export PASS='<root-пароль>'     # пароль root на колонке
+   ./scripts/install.sh
+   ```
+
+   Скрипту нужны `ssh`, `setsid` (askpass) и `cargo-zigbuild` с `zig`.
+   `scp`/`sftp` на dropbear колонки нет — файлы заливаются через
+   `ssh "cat > file"`.
+
+6. **Открой панель** `http://<IP-колонки>:8090/` → «Настройки»:
+   - режим `guest`: впиши `client_id` и свой `user_permalink` для лайков;
+   - режим `token`: `client_id`, `access_token`, `refresh_token` (SoundCloud
+     OAuth приложения), нажми «Проверить».
+
+7. **Проверь сервис:**
+
+   ```sh
+   curl http://<IP-колонки>:8090/api/health     # ok
+   curl http://<IP-колонки>:8090/api/state      # state=idle, display_ok/light_ok
+   curl http://<IP-колонки>:8090/api/system     # pa.ok=true, master=255
+   ```
+
+8. **Если нужны свои часы/мордашка на дисплее:** выключи штатные часы в
+   приложении ВК (Маруся → настройки колонки). Иначе voice-agent продолжит
+   рисовать их поверх наших кадров.
 
 Удаление:
 
@@ -98,7 +128,7 @@ export HOST=192.0.2.10 PASS='<root-пароль>'
 ```
 
 Скрипт останавливает сервис, снимает автозапуск, удаляет
-`/data/opt/scplayer`, лог в `/tmp` и восстанавливает штатный
+`/data/opt/scplayer` и лог в `/tmp`, восстанавливает штатный
 `S99sysmon.sh` из `/rom`.
 
 Управление сервисом на колонке:
@@ -108,6 +138,37 @@ export HOST=192.0.2.10 PASS='<root-пароль>'
 /etc/init.d/S99capsule.sh restart
 tail -n 50 /tmp/capsule.log
 ```
+
+## Что делает install.sh
+
+1. собирает бинарь под `aarch64-unknown-linux-musl`;
+2. заливает бинарь и `scripts/start.sh` в `/data/opt/scplayer/`;
+3. кладёт `S99capsule.sh` в `/etc/init.d/` и добавляет boot-hook в
+   `/etc/init.d/S99sysmon.sh` (на этой прошивке rcS перечисляет init-скрипты
+   до монтирования overlay, поэтому новый файл в init.d без hook не виден);
+4. создаёт `/data/opt/scplayer/config.json` (права `0600`), если его ещё нет.
+   Существующий конфиг не перезаписывается;
+5. перезапускает сервис.
+
+## Если что-то не работает
+
+| Симптом | Что проверить |
+|---|---|
+| `Permission denied (publickey)` при push в GitHub | это про твой git, не про колонку: добавь `~/.ssh/id_ed25519.pub` в GitHub |
+| `zig не найден` при установке | установи zig 0.15.x в PATH или задай `ZIG=/путь/к/каталогу` |
+| `scp: not found` / `sftp` на колонке | это нормально, `install.sh` использует `ssh "cat > file"` |
+| Пустой поиск/лайки | не задан `client_id` в `config.json` или панели |
+| `pactl` пишет, что нет сервера | сервис сам ищет `/tmp/pulse-*/native`; проверь `pa.ok` в `/api/system` |
+| После ребута тихо | ALSA `Master` мог сброситься в 0 — сервис выставляет 100% на старте, проверь `master` в `/api/system` |
+| После ребута TLS-ошибка SoundCloud | часы колонки ещё не догнали NTP (1970 год); подожди несколько секунд и повтори |
+| Звук пропал после стопа | проверь `ps | grep pacat` и `pactl list short sink-inputs`; `start.sh` добивает осиротевшие `pacat` |
+| Часы на экране мигают/перетираются | выключи штатные часы в приложении ВК; либо выключи `display_clock` в настройках |
+| Кольцо/экран не найдены | проверь `/sys/class/leds/top-led*` и `clock-led*`; `light_ok`/`display_ok` в `/api/state` |
+| Порт 8090 недоступен с телефона | телефон и колонка должны быть в одной сети; порт слушается на `0.0.0.0:8090` |
+| Панель открыта наружу | **не делай так**: в панели нет авторизации, только доверенная локальная сеть |
+
+Логи: `/tmp/capsule.log` (ротация при старте, если файл больше 1 МБ).
+
 
 ## Настройка
 

@@ -5,19 +5,30 @@ set -eu
 : "${HOST:?Укажи HOST=<IP колонки>}"
 : "${PASS:?Укажи PASS=<root-пароль колонки>}"
 DIR=${DIR:-/data/opt/scplayer}
-ZIG=${ZIG:-/tmp/opencode/zig/zig-x86_64-linux-0.15.1}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 BIN="$ROOT/target/aarch64-unknown-linux-musl/release/capsule_soundcloud"
 
 cd "$ROOT"
 
-if [ ! -d "$ZIG" ]; then
-    echo "нет zig в $ZIG — см. plan.md §2" >&2
+if [ -n "${ZIG:-}" ]; then
+    if [ ! -d "$ZIG" ]; then
+        echo "нет zig в $ZIG — укажи ZIG=/путь/к/каталогу/с/zig или убери ZIG" >&2
+        exit 1
+    fi
+    PATH="$ZIG:$PATH"
+    export PATH
+fi
+if ! command -v zig >/dev/null 2>&1; then
+    echo "zig не найден: установи zig 0.15.x в PATH или задай ZIG=/путь/к/zig" >&2
+    exit 1
+fi
+if ! command -v cargo >/dev/null 2>&1; then
+    echo "cargo не найден: установи Rust (https://rustup.rs)" >&2
     exit 1
 fi
 
 echo "== сборка =="
-PATH="$ZIG:$PATH" cargo zigbuild --target aarch64-unknown-linux-musl --release
+cargo zigbuild --target aarch64-unknown-linux-musl --release
 ls -l "$BIN"
 
 echo "== ssh =="
