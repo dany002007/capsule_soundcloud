@@ -1,0 +1,6 @@
+/target
+/.secrets
+*.log
+*.tar.gz
+
+.env
